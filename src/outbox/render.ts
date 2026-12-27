@@ -8,6 +8,7 @@ import type {
   BracketCompletePayload,
   ClaimedOutboxEvent,
   MatchCreatedPayload,
+  MatchDeadlinePayload,
   MatchReminderPayload,
   OutboxKind,
   OutboxPayloadByKind,
@@ -48,6 +49,14 @@ const discordTime = (iso: string): string => {
   return `<t:${Math.floor(ms / 1000)}:R>`;
 };
 
+/** "<t:…:f> (<t:…:R>)": the exact time in the reader's timezone, then how far off it is. */
+const discordDeadline = (iso: string): string | null => {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return null;
+  const s = Math.floor(ms / 1000);
+  return `<t:${s}:f> (<t:${s}:R>)`;
+};
+
 export const renderMatchCreated = (p: MatchCreatedPayload): OutboxMessage => {
   const opponent =
     p.recipientSide === 'home'
@@ -56,6 +65,8 @@ export const renderMatchCreated = (p: MatchCreatedPayload): OutboxMessage => {
         ? p.home.name
         : null;
   const series = `Best of ${p.bestOf}, ${p.arenaGames} per arena`;
+  const deadline = p.playBy ? discordDeadline(p.playBy) : null;
+  const playBy = deadline ? `\nPlay by ${deadline}.` : '';
   const embed = new EmbedBuilder()
     .setColor(Colors.Info)
     .setFooter({ text: context(p.division, p.round) });
@@ -64,12 +75,14 @@ export const renderMatchCreated = (p: MatchCreatedPayload): OutboxMessage => {
     embed
       .setTitle('Your next playoff match is ready')
       .setDescription(
-        `You play **${opponent}**.\n${series}. Get in touch and schedule it on the match page.`
+        `You play **${opponent}**.\n${series}. Get in touch and schedule it on the match page.${playBy}`
       );
   } else {
     embed
       .setTitle('New playoff match')
-      .setDescription(`**${p.home.name}** vs **${p.away.name}**\n${series}.`);
+      .setDescription(
+        `**${p.home.name}** vs **${p.away.name}**\n${series}.${playBy}`
+      );
   }
   return { embeds: [embed], components: [linkRow('Open match', p.url)] };
 };
@@ -84,6 +97,54 @@ export const renderMatchReminder = (p: MatchReminderPayload): OutboxMessage => {
       `You play **${opponent}** ${when}.\nIf the time no longer works, rearrange it on the match page.`
     )
     .setFooter({ text: context(p.division, p.round) });
+  return { embeds: [embed], components: [linkRow('Open match', p.url)] };
+};
+
+export const renderMatchDeadline = (p: MatchDeadlinePayload): OutboxMessage => {
+  const when = discordDeadline(p.playBy) ?? 'soon';
+  const embed = new EmbedBuilder().setFooter({
+    text: context(p.division, p.round)
+  });
+
+  if (p.target.type === 'channel') {
+    const scheduled = p.startsAt
+      ? `\nThey scheduled it for ${discordDeadline(p.startsAt) ?? 'later'}.`
+      : '\nNo time was agreed.';
+    embed
+      .setColor(Colors.Danger)
+      .setTitle('Playoff match past its deadline')
+      .setDescription(
+        `**${p.home.name}** vs **${p.away.name}** was not played by ${when}.${scheduled}\n` +
+          'A staff member needs to extend the deadline or rule on it.'
+      );
+    return { embeds: [embed], components: [linkRow('Open match', p.url)] };
+  }
+
+  const opponent = p.recipientSide === 'away' ? p.home.name : p.away.name;
+  if (p.stage === 'overdue') {
+    embed
+      .setColor(Colors.Danger)
+      .setTitle('Your playoff match is past its deadline')
+      .setDescription(
+        `Your match against **${opponent}** had to be played by ${when}.\n` +
+          'Staff will decide what happens next. If you agreed a time, tell an admin now.'
+      );
+  } else {
+    const late = p.startsAt
+      ? `The time you scheduled, ${discordDeadline(p.startsAt) ?? 'later'}, is after it.`
+      : 'No time is agreed yet.';
+    embed
+      .setColor(p.stage === '24h' ? Colors.Warning : Colors.Info)
+      .setTitle(
+        p.stage === '24h'
+          ? 'One day left to play your playoff match'
+          : 'Two days left to play your playoff match'
+      )
+      .setDescription(
+        `Your match against **${opponent}** has to be played by ${when}.\n${late} ` +
+          'Agree a time on the match page, or ask staff for an extension.'
+      );
+  }
   return { embeds: [embed], components: [linkRow('Open match', p.url)] };
 };
 
@@ -174,6 +235,7 @@ const renderers: {
   [K in OutboxKind]: (payload: OutboxPayloadByKind[K]) => OutboxMessage;
 } = {
   'match.reminder': renderMatchReminder,
+  'playoff.match_deadline': renderMatchDeadline,
   'playoff.match_created': renderMatchCreated,
   'playoff.score_submitted': renderScoreSubmitted,
   'playoff.score_confirmed': renderScoreConfirmed,

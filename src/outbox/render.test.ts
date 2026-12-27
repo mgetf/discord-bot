@@ -189,4 +189,115 @@ describe('renderOutboxEvent', () => {
       })
     ).toBeNull();
   });
+
+  test('match_created DM and post show the play-by deadline when there is one', () => {
+    const playBy = '2026-12-19T23:26:46.978Z';
+    const seconds = Math.floor(Date.parse(playBy) / 1000);
+    for (const [target, recipientSide] of [
+      [dm, 'home'],
+      [{ type: 'channel', channel: 'playoffs' }, null]
+    ] as const) {
+      const { embed } = json(
+        renderOutboxEvent({
+          kind: 'playoff.match_created',
+          payload: {
+            ...base,
+            target,
+            bestOf: 3,
+            arenaGames: 3,
+            playBy,
+            recipientSide
+          }
+        })
+      );
+      expect(embed?.description).toContain(
+        `Play by <t:${seconds}:f> (<t:${seconds}:R>)`
+      );
+    }
+    const { embed } = json(
+      renderOutboxEvent({
+        kind: 'playoff.match_created',
+        payload: {
+          ...base,
+          target: dm,
+          bestOf: 3,
+          arenaGames: 3,
+          recipientSide: 'home'
+        }
+      })
+    );
+    expect(embed?.description).not.toContain('Play by');
+  });
+
+  test('match_deadline warns each side before the deadline', () => {
+    const playBy = '2026-12-19T23:26:46.978Z';
+    const seconds = Math.floor(Date.parse(playBy) / 1000);
+    const day = json(
+      renderOutboxEvent({
+        kind: 'playoff.match_deadline',
+        payload: {
+          ...base,
+          target: dm,
+          playBy,
+          stage: '24h',
+          recipientSide: 'away',
+          startsAt: null
+        }
+      })
+    );
+    expect(day.embed?.title).toBe('One day left to play your playoff match');
+    expect(day.embed?.description).toContain('**Alpha**');
+    expect(day.embed?.description).toContain(`<t:${seconds}:f>`);
+    expect(day.embed?.description).toContain('No time is agreed yet.');
+    expect(day.row?.components[0]).toMatchObject({
+      url: 'https://mge.tf/matches/9'
+    });
+
+    const two = json(
+      renderOutboxEvent({
+        kind: 'playoff.match_deadline',
+        payload: {
+          ...base,
+          target: dm,
+          playBy,
+          stage: '48h',
+          recipientSide: 'home',
+          startsAt: '2026-12-22T17:00:00.000Z'
+        }
+      })
+    );
+    expect(two.embed?.title).toBe('Two days left to play your playoff match');
+    expect(two.embed?.description).toContain('**Bravo**');
+    expect(two.embed?.description).toContain('is after it');
+  });
+
+  test('match_deadline tells players and staff once it is overdue', () => {
+    const payload = {
+      ...base,
+      playBy: '2026-12-19T23:26:46.978Z',
+      stage: 'overdue',
+      startsAt: '2026-12-22T17:00:00.000Z'
+    } as const;
+    const player = json(
+      renderOutboxEvent({
+        kind: 'playoff.match_deadline',
+        payload: { ...payload, target: dm, recipientSide: 'home' }
+      })
+    );
+    expect(player.embed?.title).toBe('Your playoff match is past its deadline');
+    expect(player.embed?.description).toContain('tell an admin');
+
+    const post = json(
+      renderOutboxEvent({
+        kind: 'playoff.match_deadline',
+        payload: { ...payload, target: staff, recipientSide: null }
+      })
+    );
+    expect(post.embed?.title).toBe('Playoff match past its deadline');
+    expect(post.embed?.description).toContain('**Alpha** vs **Bravo**');
+    expect(post.embed?.description).toContain('They scheduled it for');
+    expect(post.embed?.description).toContain(
+      'extend the deadline or rule on it'
+    );
+  });
 });
